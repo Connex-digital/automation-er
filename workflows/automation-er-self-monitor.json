@@ -1,0 +1,73 @@
+{
+  "name": "Automation ER - Self Monitor",
+  "active": false,
+  "nodes": [
+    {
+      "id": "f2d919a6-bde6-42fe-ab23-1ef2ca136c55",
+      "name": "When an Automation ER workflow fails",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e77b0b14-9a3a-4f7d-a254-466bb0040a11",
+      "name": "Post failure alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "text",
+        "text": "=:rotating_light: Automation ER itself failed: *{{ $json.workflow?.name ?? \"unknown workflow\" }}* / {{ $json.execution?.lastNodeExecuted ?? $json.trigger?.error?.node?.name ?? \"trigger\" }} / {{ ($json.execution?.error?.message ?? $json.trigger?.error?.message ?? \"no message\").slice(0, 300) }}\n{{ $json.execution?.url ? \"<\" + $json.execution.url + \"|Open execution>\" : \"(failed before an execution was saved)\" }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When an Automation ER workflow fails": {
+      "main": [
+        [
+          {
+            "node": "Post failure alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Detroit",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

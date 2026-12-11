@@ -1,0 +1,417 @@
+{
+  "name": "Automation ER - Heartbeat Receiver",
+  "active": false,
+  "nodes": [
+    {
+      "id": "bfabd050-01dd-4e79-ba99-a5578d62f620",
+      "name": "Heartbeat arrives",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "automation-er/heartbeat",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "httpHeaderAuth (add your own)"
+        }
+      }
+    },
+    {
+      "id": "3b913e67-2138-4af5-95d1-769418690293",
+      "name": "Code: validate heartbeat",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: validate heartbeat  (Workflow D, mode: Run Once for All Items)\n// Body: { \"platform\": \"zapier\" | \"make\" | \"n8n\" | \"other\", \"name\": \"...\", \"every_hours\": 1 }\n// Output: { valid, error?, watch_key, platform, display_name, expected_every_hours }\n\nconst PLATFORMS = new Set(['zapier', 'make', 'n8n', 'other']);\n\nreturn $input.all().map(({ json }) => {\n  const b = json.body && typeof json.body === 'object' ? json.body : {};\n  const platform = String(b.platform ?? '').trim().toLowerCase();\n  const name = String(b.name ?? '').trim();\n  const every = Number(b.every_hours);\n  let error = '';\n  if (!PLATFORMS.has(platform)) error = 'platform must be one of zapier, make, n8n, other';\n  else if (!name || name.length > 200) error = 'name is required (max 200 chars)';\n  else if (!Number.isFinite(every) || every <= 0 || every > 24 * 31) error = 'every_hours must be a number > 0 and <= 744';\n  return {\n    json: error\n      ? { valid: false, error }\n      : {\n          valid: true,\n          watch_key: `${platform}:${name.toLowerCase()}`,\n          platform,\n          display_name: name,\n          expected_every_hours: every,\n        },\n  };\n});\n"
+      }
+    },
+    {
+      "id": "9666f916-afc3-4454-803e-a371e09e2d9c",
+      "name": "Valid heartbeat?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "69485a57-ab47-44fd-8ddc-df3b8550c20d",
+      "name": "Current watch row",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_watch"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "watch_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.watch_key }}"
+            }
+          ]
+        },
+        "returnAll": false,
+        "limit": 1
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "4cd2e370-66d6-474d-acbd-a811f18381b4",
+      "name": "Record heartbeat",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_watch"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "watch_key",
+              "condition": "eq",
+              "keyValue": "={{ $('Code: validate heartbeat').item.json.watch_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "watch_key": "={{ $('Code: validate heartbeat').item.json.watch_key }}",
+            "platform": "={{ $('Code: validate heartbeat').item.json.platform }}",
+            "display_name": "={{ $('Code: validate heartbeat').item.json.display_name }}",
+            "expected_every_hours": "={{ $('Code: validate heartbeat').item.json.expected_every_hours }}",
+            "grace_multiplier": "={{ Number($json.grace_multiplier) || 1.5 }}",
+            "last_seen": "={{ $now.toISO() }}",
+            "silent": false,
+            "source": "heartbeat"
+          },
+          "schema": [
+            {
+              "id": "watch_key",
+              "displayName": "watch_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "display_name",
+              "displayName": "display_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expected_every_hours",
+              "displayName": "expected_every_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "grace_multiplier",
+              "displayName": "grace_multiplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "silent",
+              "displayName": "silent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f56d6196-2f5c-4b3d-a27b-6f6ef832047b",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"ok\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "9e72c61c-239a-4fd3-b973-86f4dd394702",
+      "name": "Was it silent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Current watch row').item.json.silent === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "dfade983-58b8-4ed0-b07a-de36c17f6ff8",
+      "name": "Post \"is back\"",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "text",
+        "text": "=:white_check_mark: {{ $('Code: validate heartbeat').item.json.platform }} · *{{ $('Code: validate heartbeat').item.json.display_name }}* is back (heartbeat received {{ $now.setZone('America/Detroit').toFormat('h:mm a') }} ET).",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    },
+    {
+      "id": "cd685514-473c-4e66-93d3-fcf3f46af286",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Heartbeat arrives": {
+      "main": [
+        [
+          {
+            "node": "Code: validate heartbeat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: validate heartbeat": {
+      "main": [
+        [
+          {
+            "node": "Valid heartbeat?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid heartbeat?": {
+      "main": [
+        [
+          {
+            "node": "Current watch row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Current watch row": {
+      "main": [
+        [
+          {
+            "node": "Record heartbeat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record heartbeat": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200": {
+      "main": [
+        [
+          {
+            "node": "Was it silent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was it silent?": {
+      "main": [
+        [
+          {
+            "node": "Post \"is back\"",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Detroit",
+    "errorWorkflow": "YOUR_ERROR_WORKFLOW_ID",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

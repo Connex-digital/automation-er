@@ -1,0 +1,491 @@
+{
+  "name": "Automation ER - Silence Watch",
+  "active": false,
+  "nodes": [
+    {
+      "id": "80e7cb09-8d68-4314-b648-ef1427b722fe",
+      "name": "Every hour",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4c71a88b-9e17-4c0d-81d6-9dd2b5d930cc",
+      "name": "Watch rows",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_watch"
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7ad72bbb-ac18-46c7-9f7b-a87f80587a48",
+      "name": "List n8n workflows",
+      "type": "n8n-nodes-base.n8n",
+      "typeVersion": 1,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "resource": "workflow",
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "excludePinnedData": true
+        },
+        "requestOptions": {}
+      },
+      "credentials": {
+        "n8nApi": {
+          "id": "",
+          "name": "n8nApi (add your own)"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "a50b43b8-278d-40e0-934d-0b2a0e4b3917",
+      "name": "Code: pick n8n workflows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: pick n8n workflows  (Workflow E, mode: Run Once for All Items)\n// Input: every workflow from the n8n node. Output: one item per n8n workflow to check.\n// Watched = active workflows with a Schedule Trigger, plus anything already in automation_er_watch\n// (so a workflow that gets deactivated keeps being checked and goes quiet).\n// The Automation ER workflows are skipped, except \"Automation ER\" itself.\n\nconst WATCH_NODE = 'Watch rows';\nconst ER_PREFIX = 'Automation ER';\nconst PER_FIELD = { seconds: 1 / 3600, minutes: 1 / 60, hours: 1, days: 24, weeks: 168, months: 720 };\n\n// Shortest interval of a Schedule Trigger, in hours. null = no schedule we can read (cron, webhooks...).\nfunction scheduleHours(wf) {\n  let best = null;\n  for (const node of wf.nodes || []) {\n    if (node.type !== 'n8n-nodes-base.scheduleTrigger' || node.disabled) continue;\n    for (const r of node.parameters?.rule?.interval || [{}]) {\n      const field = r.field || 'days';\n      if (!(field in PER_FIELD)) continue;\n      const n = Number(r[`${field}Interval`] ?? 1) || 1;\n      const h = n * PER_FIELD[field];\n      best = best === null ? h : Math.min(best, h);\n    }\n  }\n  return best;\n}\n\nconst watched = new Set(\n  $(WATCH_NODE).all().map((i) => i.json.watch_key).filter((k) => typeof k === 'string' && k.startsWith('n8n:')),\n);\n\nconst out = [];\nfor (const { json: wf } of $input.all()) {\n  if (!wf.id) continue;\n  const isA = wf.name === ER_PREFIX;\n  if (wf.name?.startsWith(ER_PREFIX) && !isA) continue;\n  const key = `n8n:${wf.id}`;\n  const hours = scheduleHours(wf);\n  if (!isA && !watched.has(key) && !(wf.active && hours !== null)) continue;\n  out.push({\n    json: {\n      watch_key: key,\n      workflow_id: wf.id,\n      display_name: wf.name,\n      active: !!wf.active,\n      is_automation_er: isA,\n      schedule_hours: isA ? 24 : hours,\n    },\n  });\n}\n// Always pass one item on, so the evaluate step still judges heartbeat rows when no n8n workflow is watched.\nif (!out.length) out.push({ json: { skip: true } });\nreturn out;\n"
+      }
+    },
+    {
+      "id": "a2a1693b-f687-4a5c-9d7e-1a75270feeb0",
+      "name": "Code: evaluate silence",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: evaluate silence  (Workflow E, mode: Run Once for All Items)\n// Input: executions from the n8n node \"Last successful run\" (Execution > Get Many, status=success, limit 1,\n//        one call per picked workflow). Matched to watch rows by workflowId, so missing results are harmless.\n// Output: rows to upsert into automation_er_watch, each with `action`:\n//   'alert' -> just went quiet (post one card)   'back' -> recovered   'update' -> bookkeeping only\n// Alert once per silence window: a row already marked silent is not alerted again.\n// No Claude call here.\n\nconst WATCH_NODE = 'Watch rows';\nconst PICK_NODE = 'Code: pick n8n workflows';\nconst DEFAULT_GRACE = 1.5;\n\nconst now = DateTime.now();\nconst toDT = (v) => (v ? (v instanceof Date ? DateTime.fromJSDate(v) : DateTime.fromISO(String(v))) : null);\n\nconst rows = new Map();\nfor (const { json: r } of $(WATCH_NODE).all()) if (r.watch_key) rows.set(r.watch_key, { ...r });\n\n// Latest successful run per workflow, from whatever executions came back.\nconst lastRun = new Map();\nfor (const { json: e } of $input.all()) {\n  const t = toDT(e?.stoppedAt || e?.startedAt);\n  if (!e?.workflowId || !t) continue;\n  const prev = lastRun.get(String(e.workflowId));\n  if (!prev || t > prev) lastRun.set(String(e.workflowId), t);\n}\n\n// 1. Fold n8n run history into the watch rows.\nconst changed = new Set();\nfor (const { json: p } of $(PICK_NODE).all()) {\n  if (p.skip) continue;\n  const row = rows.get(p.watch_key) || {\n    watch_key: p.watch_key,\n    platform: 'n8n',\n    source: 'n8n_api',\n    grace_multiplier: DEFAULT_GRACE,\n    silent: false,\n    last_seen: now.toISO(), // starts the clock when watching begins\n  };\n  row.display_name = p.display_name;\n  row.expected_every_hours = row.expected_every_hours || p.schedule_hours;\n  const lastExec = lastRun.get(String(p.workflow_id));\n  if (p.is_automation_er) {\n    // Automation ER polls Gmail and only creates executions when alerts arrive, so \"no runs\" is normal.\n    // Treat it as alive while it is active; its own failures go to the Self Monitor error workflow.\n    if (p.active) row.last_seen = now.toISO();\n  } else if (lastExec && (!toDT(row.last_seen) || lastExec > toDT(row.last_seen))) {\n    row.last_seen = lastExec.toISO();\n  }\n  rows.set(p.watch_key, row);\n  changed.add(p.watch_key);\n}\n\n// 2. Judge every row (heartbeat and n8n_api).\nconst out = [];\nfor (const row of rows.values()) {\n  const last = toDT(row.last_seen);\n  const every = Number(row.expected_every_hours);\n  if (!last || !(every > 0)) continue;\n  const grace = Number(row.grace_multiplier) || DEFAULT_GRACE;\n  const overdue = now.diff(last, 'hours').hours > every * grace;\n  let action = changed.has(row.watch_key) ? 'update' : null;\n  if (overdue && !row.silent) {\n    action = 'alert';\n    row.silent = true;\n    row.silent_alerted_at = now.toISO();\n  } else if (!overdue && row.silent) {\n    action = 'back';\n    row.silent = false;\n  }\n  if (!action) continue;\n  const { id, createdAt, updatedAt, ...clean } = row;\n  out.push({\n    json: {\n      ...clean,\n      grace_multiplier: grace,\n      action,\n      last_seen_et: last.setZone('America/Detroit').toFormat(\"ccc LLL d, h:mm a 'ET'\"),\n    },\n  });\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "1603bb4a-1cb6-4213-9964-887a2174f329",
+      "name": "Save watch state",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_watch"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "watch_key",
+              "condition": "eq",
+              "keyValue": "={{ $json.watch_key }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "watch_key": "={{ $json.watch_key }}",
+            "platform": "={{ $json.platform }}",
+            "display_name": "={{ $json.display_name }}",
+            "expected_every_hours": "={{ $json.expected_every_hours }}",
+            "grace_multiplier": "={{ $json.grace_multiplier }}",
+            "last_seen": "={{ $json.last_seen }}",
+            "silent": "={{ $json.silent === true }}",
+            "silent_alerted_at": "={{ $json.silent_alerted_at ?? null }}",
+            "source": "={{ $json.source }}"
+          },
+          "schema": [
+            {
+              "id": "watch_key",
+              "displayName": "watch_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "display_name",
+              "displayName": "display_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "expected_every_hours",
+              "displayName": "expected_every_hours",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "grace_multiplier",
+              "displayName": "grace_multiplier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "silent",
+              "displayName": "silent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "silent_alerted_at",
+              "displayName": "silent_alerted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "046371dd-4e5c-49b1-b5c8-f34f73ab7598",
+      "name": "Card needed?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "gone quiet",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "alert"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "back",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "back"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6045366f-8568-4b4c-b67f-a5b07c6016c9",
+      "name": "Post \"gone quiet\" card",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1568,
+        96
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ JSON.stringify({ blocks: [ { type: \"header\", text: { type: \"plain_text\", emoji: true, text: (\":zzz: \" + $json.platform + \" · \" + $json.display_name + \" has gone quiet\").slice(0, 150) } }, { type: \"section\", fields: [ { type: \"mrkdwn\", text: \"*Last seen*\\n\" + $json.last_seen_et }, { type: \"mrkdwn\", text: \"*Expected every*\\n\" + $json.expected_every_hours + \"h (alerting after ×\" + $json.grace_multiplier + \")\" } ] }, { type: \"section\", text: { type: \"mrkdwn\", text: \"*Check*\\n• Is the trigger still on?\\n• Has the connection or auth expired?\\n• Did the upstream app stop sending?\\n• Is a filter blocking every run?\" } }, { type: \"context\", elements: [ { type: \"mrkdwn\", text: \"Source: \" + $json.source + \". You will get one card per silence window. Suggested fix only. Nothing was changed.\" } ] } ] }) }}",
+        "text": "={{ $json.platform }} · {{ $json.display_name }} has gone quiet",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    },
+    {
+      "id": "40b9b2b8-95c4-4ac3-9c57-b2801b6d0234",
+      "name": "Post \"is back\"",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1568,
+        288
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "text",
+        "text": "=:white_check_mark: {{ $json.platform }} · *{{ $json.display_name }}* is back (last run {{ $json.last_seen_et }}).",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    },
+    {
+      "id": "beb5f4a6-cad5-4bfe-9277-515967ed8da1",
+      "name": "Last successful run",
+      "type": "n8n-nodes-base.n8n",
+      "typeVersion": 1,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "resource": "execution",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 1,
+        "filters": {
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "={{ $json.workflow_id ?? '' }}"
+          },
+          "status": "success"
+        },
+        "options": {},
+        "requestOptions": {}
+      },
+      "credentials": {
+        "n8nApi": {
+          "id": "",
+          "name": "n8nApi (add your own)"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Every hour": {
+      "main": [
+        [
+          {
+            "node": "Watch rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watch rows": {
+      "main": [
+        [
+          {
+            "node": "List n8n workflows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List n8n workflows": {
+      "main": [
+        [
+          {
+            "node": "Code: pick n8n workflows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: evaluate silence": {
+      "main": [
+        [
+          {
+            "node": "Save watch state",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Card needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Card needed?": {
+      "main": [
+        [
+          {
+            "node": "Post \"gone quiet\" card",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post \"is back\"",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: pick n8n workflows": {
+      "main": [
+        [
+          {
+            "node": "Last successful run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last successful run": {
+      "main": [
+        [
+          {
+            "node": "Code: evaluate silence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Detroit",
+    "errorWorkflow": "YOUR_ERROR_WORKFLOW_ID",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

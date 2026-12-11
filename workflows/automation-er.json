@@ -1,0 +1,784 @@
+{
+  "name": "Automation ER",
+  "active": false,
+  "nodes": [
+    {
+      "id": "f2f5a220-e3fb-4f19-a966-8ac48e4238a9",
+      "name": "Alert email arrives",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "event": "messageReceived",
+        "simple": false,
+        "maxResults": 25,
+        "filters": {
+          "q": "(from:mail.zapier.com OR (from:make.com subject:(error OR stopped OR \"requires attention\" OR failed OR warnings)) OR subject:\"n8n alert\") -subject:(invoice OR receipt OR statement OR \"approaching your\" OR \"task limit\" OR \"operations limit\")",
+          "readStatus": "both",
+          "includeSpamTrash": false,
+          "includeDrafts": false
+        },
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "gmailOAuth2 (add your own)"
+        }
+      }
+    },
+    {
+      "id": "40b173af-75a5-41fe-8469-19db49ceac27",
+      "name": "Code: normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: normalize  (mode: Run Once for All Items)\n// One item per alert email -> { platform, workflow_name, subject, error_text, received_at,\n// message_link, error_type_guess, fp_source }. The fingerprint itself is a SHA1 of fp_source,\n// computed by the next (native Crypto) node. \"Code: mask\" masks the text, then truncates\n// error_text to 1,500 chars. It truncates after masking so a cut-off payload or token can't slip through.\n\nconst TZ = 'America/Detroit';\n\nfunction addr(from) {\n  if (!from) return '';\n  if (typeof from === 'string') return from;\n  return from.value?.[0]?.address || from.text || '';\n}\n\nfunction platformOf(from, subject) {\n  const s = `${from} ${subject}`.toLowerCase();\n  if (s.includes('zapier')) return 'zapier';\n  if (s.includes('make.com') || s.includes('integromat')) return 'make';\n  if (/\\bn8n\\b/.test(s)) return 'n8n';\n  return 'other';\n}\n\nfunction clean(name) {\n  // Make strips punctuation from scenario names in subjects, leaving runs of spaces.\n  return (name || '').replace(/\\s+/g, ' ').replace(/^[\"“'\\s]+|[\"”'\\s.:]+$/g, '').slice(0, 200);\n}\n\n// First match wins. Patterns cover the alert subjects Zapier, Make and n8n send today.\nconst NAME_PATTERNS = {\n  zapier: [\n    /your\\s+zap\\s*[:\\-]\\s*(.+)$/i,                 // \"We turned off your Zap: Name\"\n    /zap\\s+[\"“](.+?)[\"”]/i,                        // Zap \"Name\" ...\n    /your\\s+(.+?)\\s+zap\\b/i,                       // \"[ALERT] Possible error on your Name Zap\"\n    /fix ready for review\\s*:\\s*(.+?)(?:\\s+zap)?\\s*$/i, // \"Fix ready for review: Name\"\n  ],\n  make: [\n    /scenario\\s+[\"“]?(.+?)[\"”]?\\s+(?:has been stopped|requires attention)/i,\n    /(?:error|warnings)\\s+in\\s+(?:scenario\\s+)?[\"“]?(.+?)[\"”]?(?:\\s+scenario)?\\s*$/i, // \"Encountered error in Name scenario\"\n  ],\n  n8n: [\n    /workflow\\s*[:\\-]?\\s*[\"“]?(.+?)[\"”]?\\s+(?:has\\s+)?(?:failed|errored|error)\\b/i, // \"n8n alert: Workflow Name failed\"\n    /n8n alert\\s*:\\s*(.+?)\\s*(?:failed|error)/i,\n  ],\n};\nconst BODY_NAME = /^\\s*(?:zap|scenario|workflow)(?:\\s+name)?\\s*[:\\-]\\s*(.+)$/im;\n\nfunction workflowName(platform, subject, text) {\n  for (const re of NAME_PATTERNS[platform] || []) {\n    const m = subject.match(re);\n    if (m) return clean(m[1]);\n  }\n  const b = text.match(BODY_NAME);\n  return b ? clean(b[1]) : '(unknown)';\n}\n\nfunction errorText(text) {\n  const body = text\n    .split(/\\n\\s*(?:unsubscribe|manage (?:your )?notifications|you are receiving this)/i)[0]\n    .replace(/[ \\t]+/g, ' ')\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n  return body.slice(0, 20000); // hard cap only; \"Code: mask\" picks the 1,500-char window after masking\n}\n\n// Order matters: the first bucket that matches wins.\nconst BUCKETS = [\n  ['auth', /\\b40[13]\\b|unauthori[sz]ed|forbidden|invalid_grant|token (?:has )?expired|expired token|re-?auth|reconnect|authenticat|permission denied|access_token/i],\n  ['rate_limit', /\\b429\\b|rate.?limit|too many requests|quota|operations limit|task limit/i],\n  ['not_found', /\\b404\\b|not found|does not exist|no longer exists|was deleted/i],\n  ['timeout', /timed? ?out|etimedout|econnreset|\\b50[34]\\b|gateway/i],\n  ['validation', /\\b4(?:00|22)\\b|bad request|invalid|required|validation|unprocessable|parse|syntaxerror|unexpected token/i],\n];\n\nfunction bucket(s) {\n  for (const [name, re] of BUCKETS) if (re.test(s)) return name;\n  return 'other';\n}\n\nreturn $input.all().map(({ json: m }) => {\n  const from = addr(m.from ?? m.From);\n  const subject = String(m.subject ?? m.Subject ?? '');\n  const text = String(m.text ?? m.snippet ?? '');\n  const platform = platformOf(from, subject);\n  const workflow_name = workflowName(platform, subject, text);\n  const error_text = errorText(text);\n  const error_type_guess = bucket(`${subject}\\n${error_text}`);\n  const ts = m.date ? new Date(m.date) : m.internalDate ? new Date(Number(m.internalDate)) : new Date();\n  return {\n    json: {\n      platform,\n      workflow_name,\n      subject,\n      error_text,\n      error_type_guess,\n      received_at: DateTime.fromJSDate(ts).setZone(TZ).toISO(),\n      message_link: m.id ? `https://mail.google.com/mail/u/0/#all/${m.id}` : '',\n      fp_source: `${platform}|${workflow_name.toLowerCase()}|${error_type_guess}`,\n    },\n  };\n});\n"
+      }
+    },
+    {
+      "id": "d5790de8-ecbb-44e3-a145-35514e0dbb9b",
+      "name": "Add fingerprint",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fp",
+              "name": "fingerprint",
+              "value": "={{ $json.fp_source.hash('sha1') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "32e04897-c421-447d-8cf8-09e6e35fea85",
+      "name": "Code: mask",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: mask  (mode: Run Once for All Items)\n// Runs before anything is stored, sent to Claude, or posted to Slack.\n// Only the fields listed in OUTPUT survive; the raw email body never leaves this node.\n\n// ---------------------------------------------------------------------------\n// MASKING RULES. Order matters: earlier rules run first.\n//   1. JSON/array dumps longer than ~300 chars      -> [PAYLOAD]  (balanced-bracket scan below)\n//   2. URLs with a path or query                    -> scheme://host/[URL]\n//   3. Secrets: sk-..., xox?-..., Bearer headers, JWTs,\n//      32+ char hex, 32+ char mixed-case base64     -> [SECRET]\n//   4. Email addresses                              -> [EMAIL]\n//   5. Card-like numbers (13-19 digits, - or space) -> [NUMBER]\n//   6. Phone numbers (NANP + international)         -> [PHONE]\n//   7. Long digit runs (8+ digits, account IDs)     -> [NUMBER]\n// Regex masking is best-effort. It will miss things it has no pattern for.\n// ---------------------------------------------------------------------------\nconst PAYLOAD_MIN = 300;\nconst RULES = [\n  [/\\b(https?):\\/\\/([a-z0-9.-]+)(?::\\d+)?[/?#][^\\s<>\"')\\]]*/gi, (_, scheme, host) => `${scheme}://${host}/[URL]`],\n  [/\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}/g, '[SECRET]'],\n  [/\\bsk-[A-Za-z0-9_-]{10,}/g, '[SECRET]'],\n  [/\\bxox[abposr]-[A-Za-z0-9-]{10,}/g, '[SECRET]'],\n  [/\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+/g, '[SECRET]'],\n  [/\\b[a-f0-9]{32,}\\b/gi, '[SECRET]'],\n  [/(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+/_-]*\\d)(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*[A-Z])[A-Za-z0-9+/_-]{32,}={0,2}/g, '[SECRET]'],\n  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, '[EMAIL]'],\n  [/(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)/g, '[NUMBER]'],\n  [/(?<![\\d\\w])(?:\\+\\d{1,3}[\\s.-]?)?\\(?\\d{3}\\)?[\\s.-]?\\d{3}[\\s.-]\\d{4}(?!\\d)/g, '[PHONE]'],\n  [/(?<![\\d\\w])(?:\\+\\d{1,3})?\\d{10}(?!\\d)/g, '[PHONE]'],\n  [/(?<!\\d)\\d{8,}(?!\\d)/g, '[NUMBER]'],\n];\n\n// Replace bracketed JSON-looking blocks longer than PAYLOAD_MIN with [PAYLOAD].\n// A block that never closes (cut off at the end of the text) counts too.\nfunction maskPayloads(s, counter) {\n  let out = '';\n  let i = 0;\n  while (i < s.length) {\n    const c = s[i];\n    if (c === '{' || c === '[') {\n      let depth = 0;\n      let j = i;\n      let inStr = false;\n      for (; j < s.length; j++) {\n        const d = s[j];\n        if (inStr) {\n          if (d === '\\\\') j++;\n          else if (d === '\"') inStr = false;\n        } else if (d === '\"') inStr = true;\n        else if (d === '{' || d === '[') depth++;\n        else if (d === '}' || d === ']') {\n          depth--;\n          if (depth === 0) break;\n        }\n      }\n      const block = s.slice(i, j + 1);\n      if (block.length > PAYLOAD_MIN && /[\"']\\s*:/.test(block)) {\n        out += '[PAYLOAD]';\n        counter.n++;\n        i = j + 1;\n        continue;\n      }\n    }\n    out += c;\n    i++;\n  }\n  return out;\n}\n\nfunction mask(s, counter) {\n  let t = maskPayloads(String(s ?? ''), counter);\n  for (const [re, rep] of RULES) {\n    t = t.replace(re, (...args) => {\n      counter.n++;\n      return typeof rep === 'function' ? rep(...args) : rep;\n    });\n  }\n  return t;\n}\n\n// Window of the masked error text around the first error marker. Truncation happens only after masking.\nconst ERROR_TEXT_MAX = 1500;\nfunction errorWindow(t) {\n  const hit = t.search(/error|failed|exception|status code|\\b[45]\\d\\d\\b|turned off|stopped|disabled/i);\n  const start = hit > 200 ? hit - 200 : 0;\n  return t.slice(start, start + ERROR_TEXT_MAX);\n}\n\nconst OUTPUT = ['platform', 'workflow_name', 'subject', 'error_text', 'error_type_guess',\n  'received_at', 'message_link', 'fingerprint'];\nconst MASKED = new Set(['workflow_name', 'subject', 'error_text']);\n\nreturn $input.all().map(({ json }) => {\n  const counter = { n: 0 };\n  const out = {};\n  for (const k of OUTPUT) out[k] = MASKED.has(k) ? mask(json[k], counter) : json[k];\n  out.error_text = errorWindow(out.error_text);\n  out.masked_count = counter.n;\n  return out;\n}).reduce((acc, item) => {\n  // Identical alerts in the same poll collapse into one item with an occurrence count.\n  const first = acc.find((a) => a.json.fingerprint === item.fingerprint);\n  if (first) first.json.occurrences += 1;\n  else acc.push({ json: { ...item, occurrences: 1 } });\n  return acc;\n}, []);\n"
+      }
+    },
+    {
+      "id": "4f724120-3d08-4625-a009-516dd5ca0dcb",
+      "name": "Alerts in last 24h",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_seen"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "last_seen",
+              "condition": "gte",
+              "keyValue": "={{ $now.minus({ hours: 24 }).toISO() }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "9c65b586-4e3b-47d4-b03c-86aba2c42e3e",
+      "name": "Code: match recent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: match recent  (Workflow A, mode: Run Once for All Items)\n// Joins each masked alert with automation_er_seen rows from the last 24h (read once per poll).\n// seen_row_id set = already alerted in the window -> bump count, no Claude call, no Slack card.\n\nconst MASK_NODE = 'Code: mask';\nconst RECENT_NODE = 'Alerts in last 24h';\n\nconst recent = new Map();\nfor (const { json: r } of $(RECENT_NODE).all()) {\n  if (!r.fingerprint) continue;\n  const prev = recent.get(r.fingerprint);\n  if (!prev || String(r.last_seen) > String(prev.last_seen)) recent.set(r.fingerprint, r);\n}\n\nreturn $(MASK_NODE).all().map(({ json: alert }) => {\n  const row = recent.get(alert.fingerprint);\n  return { json: { ...alert, seen_row_id: row ? row.id : null, seen_count: row ? Number(row.count) || 1 : 0 } };\n});\n"
+      }
+    },
+    {
+      "id": "8b612c0f-b6bb-4f87-8f98-f534b74575b9",
+      "name": "Seen in last 24h?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.seen_row_id }}",
+              "operator": {
+                "type": "number",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "83a7af00-b8df-4ee9-81b4-4813c5e8fd33",
+      "name": "Bump count",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1632,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_seen"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.seen_row_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "count": "={{ $json.seen_count + $json.occurrences }}",
+            "last_seen": "={{ $now.toISO() }}"
+          },
+          "schema": [
+            {
+              "id": "count",
+              "displayName": "count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "33833d54-e4d5-414b-9d3d-fce0a8f885d7",
+      "name": "Claude: diagnose",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        192
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-5-5"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "=Platform: {{ $json.platform }}\nWorkflow: {{ $json.workflow_name }}\nSubject: {{ $json.subject }}\nRule-based guess: {{ $json.error_type_guess }}\nAlert text (masked):\n{{ $json.error_text }}"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "system": "You triage automation failure alerts from Zapier, Make, and n8n for an automation\nconsultancy. Given one alert, return ONLY JSON:\n{\n  \"category\": \"auth\" | \"duplicate_or_rerun\" | \"bad_input\" | \"rate_limit\" | \"config\" | \"platform_outage\" | \"unknown\",\n  \"likely_cause\": \"<one sentence>\",\n  \"suggested_fix\": \"<1-3 short imperative steps>\",\n  \"urgency\": \"high\" | \"medium\" | \"low\",\n  \"confidence\": 0.0-1.0\n}\nRules: be specific to the platform. Expired OAuth / refresh token problems are \"auth\".\nGoogle OAuth apps in Testing mode lose refresh tokens every 7 days; mention it when\nrelevant. If the alert says the workflow was turned off, urgency is high. Never invent\ndetails that are not in the alert; lower confidence instead.\nZapier alert emails usually leave out the actual error message. When the alert has no\nerror detail, say that the run history has the details and keep confidence at 0.4 or lower.\nYour fix is a suggestion for a human to apply. Write it as steps a person takes, never as\nan action you will take. Placeholders like [EMAIL] or [NUMBER] are masked data, so don't\nguess what they were.",
+          "maxTokens": 2048,
+          "includeMergedResponse": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "anthropicApi": {
+          "id": "",
+          "name": "anthropicApi (add your own)"
+        }
+      }
+    },
+    {
+      "id": "30c4723c-0c47-4b4f-973e-f8d30962be74",
+      "name": "Code: parse diagnosis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "// Code: parse diagnosis  (Workflow A, mode: Run Once for Each Item)\n// Reads Claude's reply, validates it against the schema in the system prompt, and builds the Slack card.\n// parse_ok: false routes the masked alert to a plain Slack message instead, so nothing is dropped.\n\nconst ALERT_NODE = 'Code: match recent';\nconst TZ = 'America/Detroit';\nconst CATEGORIES = ['auth', 'duplicate_or_rerun', 'bad_input', 'rate_limit', 'config', 'platform_outage', 'unknown'];\nconst URGENCY = ['high', 'medium', 'low'];\nconst FOOTER = 'Suggested fix only. Nothing was changed.';\n\nconst alert = $(ALERT_NODE).item.json;\nconst raw = String($json.merged_response ?? ($json.content || []).map((c) => c.text || '').join(''));\n\nlet d = null;\ntry {\n  const m = raw.replace(/```(?:json)?/gi, '').match(/\\{[\\s\\S]*\\}/);\n  d = m ? JSON.parse(m[0]) : null;\n} catch {\n  d = null;\n}\nconst fix = Array.isArray(d?.suggested_fix) ? d.suggested_fix.join('\\n') : d?.suggested_fix;\nconst ok = d && CATEGORIES.includes(d.category) && URGENCY.includes(d.urgency)\n  && typeof d.likely_cause === 'string' && d.likely_cause.trim() && typeof fix === 'string' && fix.trim();\nif (!ok) return { json: { ...alert, parse_ok: false } };\n\nconst confidence = Math.min(1, Math.max(0, Number(d.confidence) || 0));\nconst esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst received = DateTime.fromISO(String(alert.received_at)).setZone(TZ).toFormat(\"ccc LLL d, h:mm a 'ET'\");\nconst context = [\n  `Received ${received}`,\n  alert.message_link ? `<${alert.message_link}|Open email>` : null,\n  alert.occurrences > 1 ? `×${alert.occurrences} in this poll` : null,\n  alert.masked_count ? `${alert.masked_count} values masked` : null,\n  FOOTER,\n].filter(Boolean).join(' · ');\n\nconst blocks = [\n  { type: 'header', text: { type: 'plain_text', emoji: true, text: `:rotating_light: ${alert.platform} · ${alert.workflow_name}`.slice(0, 150) } },\n  { type: 'section', fields: [\n    { type: 'mrkdwn', text: `*Category*\\n${d.category}` },\n    { type: 'mrkdwn', text: `*Urgency*\\n${d.urgency}` },\n    { type: 'mrkdwn', text: `*Confidence*\\n${Math.round(confidence * 100)}%` },\n  ] },\n  { type: 'section', text: { type: 'mrkdwn', text: `*Likely cause*\\n${esc(d.likely_cause)}`.slice(0, 3000) } },\n  { type: 'section', text: { type: 'mrkdwn', text: `*Suggested fix*\\n${esc(fix)}`.slice(0, 3000) } },\n  { type: 'context', elements: [{ type: 'mrkdwn', text: context }] },\n];\n\nreturn {\n  json: {\n    ...alert,\n    parse_ok: true,\n    category: d.category,\n    likely_cause: d.likely_cause,\n    suggested_fix: fix,\n    urgency: d.urgency,\n    confidence,\n    slack_blocks: JSON.stringify({ blocks }),\n  },\n};\n"
+      }
+    },
+    {
+      "id": "d7da3efd-7bfd-4aa5-b632-cb4051809db8",
+      "name": "Diagnosis parsed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2144,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.parse_ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "529c8e5c-de2d-4eb2-b078-99d66d0f21e2",
+      "name": "Post alert card",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        2368,
+        80
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ $json.slack_blocks }}",
+        "text": "={{ $json.platform }} · {{ $json.workflow_name }}: {{ $json.category }} ({{ $json.urgency }})",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    },
+    {
+      "id": "78a1752e-03c5-461b-8b63-425b39eda38c",
+      "name": "Record new alert",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2592,
+        80
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_seen"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fingerprint": "={{ $('Code: parse diagnosis').item.json.fingerprint }}",
+            "platform": "={{ $('Code: parse diagnosis').item.json.platform }}",
+            "workflow_name": "={{ $('Code: parse diagnosis').item.json.workflow_name }}",
+            "category": "={{ $('Code: parse diagnosis').item.json.category }}",
+            "first_seen": "={{ $now.toISO() }}",
+            "last_seen": "={{ $now.toISO() }}",
+            "count": "={{ $('Code: parse diagnosis').item.json.occurrences }}",
+            "last_fix": "={{ $('Code: parse diagnosis').item.json.suggested_fix }}"
+          },
+          "schema": [
+            {
+              "id": "fingerprint",
+              "displayName": "fingerprint",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_seen",
+              "displayName": "first_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "count",
+              "displayName": "count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_fix",
+              "displayName": "last_fix",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3d76442-e379-4065-841e-a693bb75302e",
+      "name": "Post raw alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        2368,
+        288
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "text",
+        "text": "=:warning: *Automation ER could not diagnose this alert.* The masked alert is below.\n*{{ $('Code: match recent').item.json.platform }} · {{ $('Code: match recent').item.json.workflow_name }}*\n```{{ String($('Code: match recent').item.json.error_text || '(no text)').slice(0, 2500) }}```\n{{ $('Code: match recent').item.json.message_link ? '<' + $('Code: match recent').item.json.message_link + '|Open email> · ' : '' }}No diagnosis. Nothing was changed.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    },
+    {
+      "id": "6ec08473-7726-44af-9f33-93cb28cb41a7",
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -420
+      ],
+      "parameters": {
+        "content": "## Automation ER\nReads Zapier / Make / n8n failure alert emails, masks personal data and secrets, asks Claude for a diagnosis, posts a Slack card. **Suggests fixes, never applies them.**\n\n**Setup**\n1. Gmail OAuth2 credential on the trigger. Adjust the search query to your alert senders.\n2. Data Table `automation_er_seen`: fingerprint, platform, workflow_name, category (string), first_seen, last_seen (date), count (number), last_fix (string). Select it in the 3 Data table nodes.\n3. Anthropic credential + model on **Claude: diagnose**.\n4. Slack bot credential + your user/channel on both Slack nodes.\n5. Settings -> Error workflow -> Automation ER - Self Monitor.\n\nRepeats within 24h only bump `count`. Successful execution data is not saved, so raw emails don't sit in the log.",
+        "height": 420,
+        "width": 520,
+        "color": 5
+      }
+    },
+    {
+      "id": "998a16e5-c507-442e-b547-cdd3cee52197",
+      "name": "Record undiagnosed alert",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2592,
+        288
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_seen"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fingerprint": "={{ $('Code: match recent').item.json.fingerprint }}",
+            "platform": "={{ $('Code: match recent').item.json.platform }}",
+            "workflow_name": "={{ $('Code: match recent').item.json.workflow_name }}",
+            "category": "undiagnosed",
+            "first_seen": "={{ $now.toISO() }}",
+            "last_seen": "={{ $now.toISO() }}",
+            "count": "={{ $('Code: match recent').item.json.occurrences }}",
+            "last_fix": ""
+          },
+          "schema": [
+            {
+              "id": "fingerprint",
+              "displayName": "fingerprint",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "workflow_name",
+              "displayName": "workflow_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_seen",
+              "displayName": "first_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_seen",
+              "displayName": "last_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "count",
+              "displayName": "count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_fix",
+              "displayName": "last_fix",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Alert email arrives": {
+      "main": [
+        [
+          {
+            "node": "Code: normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: normalize": {
+      "main": [
+        [
+          {
+            "node": "Add fingerprint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add fingerprint": {
+      "main": [
+        [
+          {
+            "node": "Code: mask",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: mask": {
+      "main": [
+        [
+          {
+            "node": "Alerts in last 24h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerts in last 24h": {
+      "main": [
+        [
+          {
+            "node": "Code: match recent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: match recent": {
+      "main": [
+        [
+          {
+            "node": "Seen in last 24h?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen in last 24h?": {
+      "main": [
+        [
+          {
+            "node": "Bump count",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Claude: diagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: diagnose": {
+      "main": [
+        [
+          {
+            "node": "Code: parse diagnosis",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post raw alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: parse diagnosis": {
+      "main": [
+        [
+          {
+            "node": "Diagnosis parsed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Diagnosis parsed?": {
+      "main": [
+        [
+          {
+            "node": "Post alert card",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post raw alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post alert card": {
+      "main": [
+        [
+          {
+            "node": "Record new alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post raw alert": {
+      "main": [
+        [
+          {
+            "node": "Record undiagnosed alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Detroit",
+    "errorWorkflow": "YOUR_ERROR_WORKFLOW_ID",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "executionOrder": "v1",
+    "saveManualExecutions": false
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

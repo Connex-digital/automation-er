@@ -1,0 +1,107 @@
+[
+  {
+    "id": "18f0a1b2c3d4e5f1",
+    "from": {
+      "value": [
+        {
+          "address": "alerts@mail.zapier.com",
+          "name": "Zapier"
+        }
+      ],
+      "text": "Zapier <alerts@mail.zapier.com>"
+    },
+    "subject": "[ALERT] Possible error on your Sheets to CRM Sync Zap",
+    "date": "2026-12-11T14:02:00.000Z",
+    "text": "Hi there,\n\nYour Zap Sheets to CRM Sync hit an error.\n\nStep 2: Google Sheets - Lookup Spreadsheet Row\nError: The app returned \"invalid_grant: Token has been expired or revoked.\" (401)\n\nView the run: https://zapier.com/app/history?zap_id=246813579\n\nManage notifications"
+  },
+  {
+    "id": "18f0a1b2c3d4e5f2",
+    "from": {
+      "value": [
+        {
+          "address": "alerts@mail.zapier.com",
+          "name": "Zapier"
+        }
+      ],
+      "text": "Zapier <alerts@mail.zapier.com>"
+    },
+    "subject": "We turned off your Zap: Invoice Paid to Slack",
+    "date": "2026-12-11T14:05:00.000Z",
+    "text": "We turned off your Zap Invoice Paid to Slack because it encountered too many errors in a row.\n\nTurn it back on after fixing the issue: https://zapier.com/app/editor/135792468\n\nUnsubscribe"
+  },
+  {
+    "id": "18f0a1b2c3d4e5f3",
+    "from": {
+      "value": [
+        {
+          "address": "noreply@us1.make.com",
+          "name": "Make"
+        }
+      ],
+      "text": "Make <noreply@us1.make.com>"
+    },
+    "subject": "🛑 Encountered error in Daily Leads Enrichment",
+    "date": "2026-12-11T14:10:00.000Z",
+    "text": "Scenario: Daily Leads Enrichment\n\nThe scenario encountered an error in module 4: HTTP - Make a request\n\nRateLimitError: [429] Too Many Requests. Retry after 60 seconds.\n\nhttps://us1.make.com/111/scenarios/7654321/edit"
+  },
+  {
+    "id": "18f0a1b2c3d4e5f4",
+    "from": {
+      "value": [
+        {
+          "address": "alerts@example.com",
+          "name": "n8n"
+        }
+      ],
+      "text": "n8n <alerts@example.com>"
+    },
+    "subject": "n8n alert: Workflow Form Webhook Intake failed",
+    "date": "2026-12-11T14:15:00.000Z",
+    "text": "Workflow: Form Webhook Intake\nNode: HTTP Request\nError: Bad request - please check your parameters (400)\nMessage: The field 'email' is required.\nExecution: https://n8n.example.com/workflow/abc/executions/991"
+  },
+  {
+    "id": "18f0a1b2c3d4e5f5",
+    "from": {
+      "value": [
+        {
+          "address": "alerts@mail.zapier.com",
+          "name": "Zapier"
+        }
+      ],
+      "text": "Zapier <alerts@mail.zapier.com>"
+    },
+    "subject": "[ALERT] Possible error on your Sheets to CRM Sync Zap",
+    "date": "2026-12-11T14:20:00.000Z",
+    "text": "Hi there,\n\nYour Zap Sheets to CRM Sync hit an error.\n\nStep 2: Google Sheets - Lookup Spreadsheet Row\nError: The app returned \"invalid_grant: Token has been expired or revoked.\" (401)\n\nManage notifications"
+  },
+  {
+    "id": "18f0a1b2c3d4e5f6",
+    "from": {
+      "value": [
+        {
+          "address": "system@example.org",
+          "name": "Ops Robot"
+        }
+      ],
+      "text": "Ops Robot <system@example.org>"
+    },
+    "subject": "Something failed overnight",
+    "date": "2026-12-11T14:25:00.000Z",
+    "text": "A job failed. Exit code 1. ECONNRESET while contacting upstream."
+  },
+  {
+    "id": "18f0a1b2c3d4e5f7",
+    "from": {
+      "value": [
+        {
+          "address": "noreply@make.com",
+          "name": "Make"
+        }
+      ],
+      "text": "Make <noreply@make.com>"
+    },
+    "subject": "🛑 The scenario New Customer Onboarding has been stopped.",
+    "date": "2026-12-11T14:30:00.000Z",
+    "text": "The scenario New Customer Onboarding has been stopped after 3 consecutive errors.\n\nError in module 2: Stripe - Create a Customer\nInvalidRequestError: customer jane.doe@example.com phone +1 (313) 555-0142 card 4242 4242 4242 4242 rejected. Key used: sk-ant-api03-FAKEfakeFAKEfake1234567890abcdef. Auth header Bearer xoxb-1111-2222-FAKEfakeFAKE\nAccount 000123456789\nPayload: {\"customer\": {\"email\": \"jane.doe@example.com\", \"name\": \"Jane Doe\", \"address\": {\"line1\": \"1 Main St\", \"city\": \"Detroit\", \"postal_code\": \"48201\"}, \"metadata\": {\"crm_id\": \"cus_8812\", \"source\": \"form\", \"notes\": \"VIP customer, call before shipping, prefers email, account manager assigned, renewal in March\"}}}\nhttps://hook.us1.make.com/abc123xyz?token=secretvalue"
+  }
+]

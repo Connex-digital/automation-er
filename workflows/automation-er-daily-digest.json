@@ -1,0 +1,186 @@
+{
+  "name": "Automation ER - Daily Digest",
+  "active": false,
+  "nodes": [
+    {
+      "id": "ed69dede-ba60-438e-bc4b-703bb2137c8a",
+      "name": "Daily 08:00 ET",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "bf51f97c-6f4a-4f02-b354-9e84303935cc",
+      "name": "Seen last 24h",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_seen"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "last_seen",
+              "condition": "gte",
+              "keyValue": "={{ $now.minus({ hours: 24 }).toISO() }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "169d6a83-bb27-4165-b688-747741e5004c",
+      "name": "Watch rows",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "automation_er_watch"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "6732433b-20ea-4147-b5ef-f0c67d9e6392",
+      "name": "Code: build digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Code: build digest  (Workflow B, mode: Run Once for All Items)\n// Reads the last 24h from automation_er_seen (\"Failed loudly\") and automation_er_watch (\"Gone quiet\").\n// Both Data Table nodes have \"Always Output Data\" on, so an empty table yields one empty item.\n\nconst SEEN_NODE = 'Seen last 24h';\nconst WATCH_NODE = 'Watch rows';\nconst now = DateTime.now();\nconst within24h = (v) => v && now.diff(DateTime.fromISO(String(v)), 'hours').hours <= 24;\n\nconst seen = $(SEEN_NODE).all().map((i) => i.json).filter((r) => r.fingerprint && within24h(r.last_seen));\nconst quiet = $(WATCH_NODE).all().map((i) => i.json)\n  .filter((r) => r.watch_key && (r.silent === true || within24h(r.silent_alerted_at)));\n\nif (!seen.length && !quiet.length) {\n  return [{ json: { text: 'All quiet. No failures and nothing overdue in the last 24h.' } }];\n}\n\nconst lines = [];\nlines.push(`*Failed loudly* (${seen.reduce((n, r) => n + (Number(r.count) || 1), 0)} alerts)`);\nif (!seen.length) lines.push('_None._');\nconst byCat = {};\nfor (const r of seen) (byCat[r.category || 'unknown'] ||= []).push(r);\nObject.entries(byCat)\n  .map(([cat, rs]) => [cat, rs, rs.reduce((n, r) => n + (Number(r.count) || 1), 0)])\n  .sort((a, b) => b[2] - a[2])\n  .forEach(([cat, rs, total]) => {\n    lines.push(`• *${cat}* (${total})`);\n    rs.sort((a, b) => (Number(b.count) || 1) - (Number(a.count) || 1))\n      .forEach((r) => lines.push(`    ◦ ${r.platform} · ${r.workflow_name} ×${Number(r.count) || 1}`));\n  });\n\nlines.push('', `*Gone quiet* (${quiet.length})`);\nif (!quiet.length) lines.push('_None._');\nfor (const r of quiet) {\n  const last = r.last_seen\n    ? DateTime.fromISO(String(r.last_seen)).setZone('America/Detroit').toFormat(\"ccc h:mm a 'ET'\")\n    : 'never';\n  lines.push(`• ${r.platform} · ${r.display_name}: last seen ${last}, expected every ${r.expected_every_hours}h${r.silent ? '' : ' (back now)'}`);\n}\nlines.push('', '_Suggested fixes only. Nothing was changed._');\nreturn [{ json: { text: lines.join('\\n') } }];\n"
+      }
+    },
+    {
+      "id": "f1221674-0844-4dba-b1a9-5cacf5b1ee1e",
+      "name": "Post digest",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "authentication": "accessToken",
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_SLACK_USER_ID"
+        },
+        "messageType": "text",
+        "text": "=:clipboard: *Automation ER daily digest* ({{ $now.setZone(\"America/Detroit\").toFormat(\"ccc LLL d\") }})\n{{ $json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "slackApi (add your own)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 08:00 ET": {
+      "main": [
+        [
+          {
+            "node": "Seen last 24h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seen last 24h": {
+      "main": [
+        [
+          {
+            "node": "Watch rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watch rows": {
+      "main": [
+        [
+          {
+            "node": "Code: build digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: build digest": {
+      "main": [
+        [
+          {
+            "node": "Post digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Detroit",
+    "errorWorkflow": "YOUR_ERROR_WORKFLOW_ID",
+    "saveDataSuccessExecution": "none",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

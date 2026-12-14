@@ -286,7 +286,7 @@
           "value": "YOUR_SLACK_USER_ID"
         },
         "messageType": "text",
-        "text": "=:white_check_mark: {{ $('Code: validate heartbeat').item.json.platform }} · *{{ $('Code: validate heartbeat').item.json.display_name }}* is back (heartbeat received {{ $now.setZone('America/Detroit').toFormat('h:mm a') }} ET).",
+        "text": "=:white_check_mark: {{ $('Code: validate heartbeat').item.json.platform }} · *{{ $('Code: validate heartbeat').item.json.display_name }}* is back (heartbeat received {{ $now.toFormat('h:mm a ZZZZ') }}).",
         "otherOptions": {
           "includeLinkToWorkflow": false
         }

@@ -75,7 +75,7 @@ for (const row of rows.values()) {
       ...clean,
       grace_multiplier: grace,
       action,
-      last_seen_et: last.setZone('America/Detroit').toFormat("ccc LLL d, h:mm a 'ET'"),
+      last_seen_local: last.toFormat('ccc LLL d, h:mm a ZZZZ'),
     },
   });
 }

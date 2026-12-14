@@ -3,7 +3,6 @@
 // parse_ok: false routes the masked alert to a plain Slack message instead, so nothing is dropped.
 
 const ALERT_NODE = 'Code: match recent';
-const TZ = 'America/Detroit';
 const CATEGORIES = ['auth', 'duplicate_or_rerun', 'bad_input', 'rate_limit', 'config', 'platform_outage', 'unknown'];
 const URGENCY = ['high', 'medium', 'low'];
 const FOOTER = 'Suggested fix only. Nothing was changed.';
@@ -25,7 +24,7 @@ if (!ok) return { json: { ...alert, parse_ok: false } };
 
 const confidence = Math.min(1, Math.max(0, Number(d.confidence) || 0));
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const received = DateTime.fromISO(String(alert.received_at)).setZone(TZ).toFormat("ccc LLL d, h:mm a 'ET'");
+const received = DateTime.fromISO(String(alert.received_at)).toFormat('ccc LLL d, h:mm a ZZZZ');
 const context = [
   `Received ${received}`,
   alert.message_link ? `<${alert.message_link}|Open email>` : null,

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
-const DateTime = { fromJSDate: (d) => ({ setZone: () => ({ toISO: () => d.toISOString() }) }) };
+const DateTime = { fromJSDate: (d) => ({ toISO: () => d.toISOString() }) };
 const runNode = (code, items) =>
   new Function('$input', 'DateTime', code)({ all: () => items.map((json) => ({ json })) }, DateTime).map((i) => i.json);
 

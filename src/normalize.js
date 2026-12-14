@@ -4,8 +4,6 @@
 // computed by the next (native Crypto) node. "Code: mask" masks the text, then truncates
 // error_text to 1,500 chars. It truncates after masking so a cut-off payload or token can't slip through.
 
-const TZ = 'America/Detroit';
-
 function addr(from) {
   if (!from) return '';
   if (typeof from === 'string') return from;
@@ -92,7 +90,7 @@ return $input.all().map(({ json: m }) => {
       subject,
       error_text,
       error_type_guess,
-      received_at: DateTime.fromJSDate(ts).setZone(TZ).toISO(),
+      received_at: DateTime.fromJSDate(ts).toISO(),
       message_link: m.id ? `https://mail.google.com/mail/u/0/#all/${m.id}` : '',
       fp_source: `${platform}|${workflow_name.toLowerCase()}|${error_type_guess}`,
     },

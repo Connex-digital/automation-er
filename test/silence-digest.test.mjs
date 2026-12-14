@@ -2,7 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DateTime } from 'luxon';
+import { DateTime, Settings } from 'luxon';
+
+// n8n Code nodes run in the workflow timezone; pin one so results don't depend on this machine.
+Settings.defaultZone = 'America/Detroit';
 
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
 const wrap = (arr) => arr.map((json) => ({ json }));

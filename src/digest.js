@@ -33,7 +33,7 @@ lines.push('', `*Gone quiet* (${quiet.length})`);
 if (!quiet.length) lines.push('_None._');
 for (const r of quiet) {
   const last = r.last_seen
-    ? DateTime.fromISO(String(r.last_seen)).setZone('America/Detroit').toFormat("ccc h:mm a 'ET'")
+    ? DateTime.fromISO(String(r.last_seen)).toFormat('ccc h:mm a ZZZZ')
     : 'never';
   lines.push(`• ${r.platform} · ${r.display_name}: last seen ${last}, expected every ${r.expected_every_hours}h${r.silent ? '' : ' (back now)'}`);
 }

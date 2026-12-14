@@ -30,5 +30,6 @@ A daily digest sums up both. It only suggests fixes; nothing is changed automati
 AI · IT Ops · DevOps
 
 ## Notes for reviewers
-- No nodes write to Gmail, Zapier, Make or n8n; the workflow is read-only and advisory.
+- Nothing can change, re-run, switch off or reconnect anything in Zapier, Make or n8n; the n8n API is used for reads
+  only, and no nodes write to Gmail. The workflows are advisory.
 - Successful execution data is not saved, so raw email bodies don't sit in the execution log.

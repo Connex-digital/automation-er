@@ -8,18 +8,23 @@ email and posts a diagnosis card to Slack. When one silently stops running, a si
 
 Most failure alerting covers only the loud failures. This covers both kinds:
 
-- **Failed loudly:** the alert emails Zapier, Make and n8n already send get read by Claude. Instead of a raw error
+- **Failed loudly:** the alert emails Zapier and Make already send get read by Claude. n8n doesn't send one, so
+  setup step 4 shows how to add an Error Workflow that emails it. Instead of a raw error
   you get a category, the likely cause, 1-3 fix steps, an urgency and a confidence score. Repeats within 24 hours
   are counted, not re-posted.
-- **Gone quiet:** automations that stop triggering, or keep running "green" while doing nothing. Zapier and Make
-  scenarios send a heartbeat after a step that only runs when real work happened. n8n workflows are checked through
-  the n8n API's run history. No heartbeat within `expected_every_hours × grace` means one card per silence window.
+- **Gone quiet:** automations that stop running. n8n workflows are checked through the n8n API's run history, which
+  catches a workflow that stops but not one that keeps running "green" while doing nothing. To catch that, the
+  automation sends a heartbeat from a step that only runs when real work happened: Zaps, Make scenarios, or an n8n
+  workflow with a heartbeat step. No heartbeat or run within `expected_every_hours × grace` means one card per
+  silence window.
 
 ## Suggests, never applies
 
-No node in any of these workflows changes, re-runs, turns on or off, or reconnects anything in Zapier, Make or n8n.
-Gmail access is read-only in practice: no label, archive, mark-as-read or reply nodes. Every card ends with
-*"Suggested fix only. Nothing was changed."* A person reads the card and decides.
+Nothing in these workflows can change, re-run, switch off or reconnect anything in Zapier, Make or n8n. Silence
+Watch uses the n8n API for reads only (listing workflows and their last successful run). Gmail access is read-only
+in practice: no label, archive, mark-as-read or reply nodes. Every diagnosis card (including the fallback for alerts
+Claude couldn't parse) and every gone-quiet card ends with *"Suggested fix only. Nothing was changed."*, and the
+daily digest ends with *"Suggested fixes only. Nothing was changed."* A person reads the card and decides.
 
 ## What's in the box
 
@@ -81,7 +86,9 @@ flowchart LR
 5. **Slack destination**: set your user (DM) or a test channel in every Slack node.
 6. **Error workflow**: in Automation ER, Daily Digest, Heartbeat Receiver and Silence Watch, set
    *Settings → Error workflow* to **Self Monitor**.
-7. **Timezone**: every workflow is set to `America/Detroit`. Change it under *Settings → Timezone*.
+7. **Timezone**: every workflow ships set to `America/Detroit`. Change it under *Settings → Timezone* in each
+   workflow; that one setting controls every time shown on the cards and in the digest (with the zone abbreviation,
+   e.g. `EST`) and when the 08:00 digest runs.
 8. **Activate** Heartbeat Receiver first, then the rest.
 
 ## Adding a heartbeat
@@ -98,8 +105,13 @@ A missing or wrong token is rejected (403), and a bad body gets a 400 explaining
 - **Make**: add an **HTTP → Make a request** module after a filter on the route. Set Method to `POST`, Body type to
   `Raw`, Content type to `JSON (application/json)`, put the JSON above in the request content, and add the header
   under Headers.
-- **n8n**: nothing to add. Silence Watch reads the last successful run of every active scheduled workflow. Once a
-  workflow is watched, switching it off doesn't hide it: it goes quiet and gets flagged.
+- **n8n**: active workflows with an interval-based Schedule Trigger need nothing: Silence Watch reads their last
+  successful run. Workflows triggered by a webhook, email or a cron-mode schedule are skipped. To watch one, either
+  add a row to `automation_er_watch` with `watch_key` = `n8n:<workflowId>`, `platform` = `n8n`, `display_name` =
+  the workflow name, `expected_every_hours` = how often it should run, and `last_seen` = now (rows without a
+  `last_seen` aren't judged until the workflow runs once); or add a heartbeat step after a filter, as for Zapier and
+  Make. The heartbeat is the only way to catch an n8n workflow that runs green and does nothing. Once a workflow is
+  watched, switching it off doesn't hide it: it goes quiet and gets flagged.
 
 ## Masking
 
@@ -174,6 +186,8 @@ that's a few cents per alert or less. The silence check, the heartbeat receiver 
 - Zapier alert emails usually leave out the actual error message (it's in the Zap's run history), so those
   diagnoses get lower confidence.
 - Zaps and scenarios without a heartbeat step: their silence is invisible.
+- n8n workflows that run successfully but do nothing, unless they send a heartbeat after a filter.
+- n8n workflows triggered by webhook, email or cron that aren't in the watch table and don't send a heartbeat.
 - Runs that succeed with wrong data.
 - Regex masking can miss things it has no pattern for (names, street addresses in plain prose).
 - Alert email formats change; workflow-name parsing is heuristic and falls back to `(unknown)`.

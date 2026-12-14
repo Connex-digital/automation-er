@@ -4,7 +4,7 @@
   "nodes": [
     {
       "id": "ed69dede-ba60-438e-bc4b-703bb2137c8a",
-      "name": "Daily 08:00 ET",
+      "name": "Daily 08:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -89,7 +89,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "// Code: build digest  (Workflow B, mode: Run Once for All Items)\n// Reads the last 24h from automation_er_seen (\"Failed loudly\") and automation_er_watch (\"Gone quiet\").\n// Both Data Table nodes have \"Always Output Data\" on, so an empty table yields one empty item.\n\nconst SEEN_NODE = 'Seen last 24h';\nconst WATCH_NODE = 'Watch rows';\nconst now = DateTime.now();\nconst within24h = (v) => v && now.diff(DateTime.fromISO(String(v)), 'hours').hours <= 24;\n\nconst seen = $(SEEN_NODE).all().map((i) => i.json).filter((r) => r.fingerprint && within24h(r.last_seen));\nconst quiet = $(WATCH_NODE).all().map((i) => i.json)\n  .filter((r) => r.watch_key && (r.silent === true || within24h(r.silent_alerted_at)));\n\nif (!seen.length && !quiet.length) {\n  return [{ json: { text: 'All quiet. No failures and nothing overdue in the last 24h.' } }];\n}\n\nconst lines = [];\nlines.push(`*Failed loudly* (${seen.reduce((n, r) => n + (Number(r.count) || 1), 0)} alerts)`);\nif (!seen.length) lines.push('_None._');\nconst byCat = {};\nfor (const r of seen) (byCat[r.category || 'unknown'] ||= []).push(r);\nObject.entries(byCat)\n  .map(([cat, rs]) => [cat, rs, rs.reduce((n, r) => n + (Number(r.count) || 1), 0)])\n  .sort((a, b) => b[2] - a[2])\n  .forEach(([cat, rs, total]) => {\n    lines.push(`• *${cat}* (${total})`);\n    rs.sort((a, b) => (Number(b.count) || 1) - (Number(a.count) || 1))\n      .forEach((r) => lines.push(`    ◦ ${r.platform} · ${r.workflow_name} ×${Number(r.count) || 1}`));\n  });\n\nlines.push('', `*Gone quiet* (${quiet.length})`);\nif (!quiet.length) lines.push('_None._');\nfor (const r of quiet) {\n  const last = r.last_seen\n    ? DateTime.fromISO(String(r.last_seen)).setZone('America/Detroit').toFormat(\"ccc h:mm a 'ET'\")\n    : 'never';\n  lines.push(`• ${r.platform} · ${r.display_name}: last seen ${last}, expected every ${r.expected_every_hours}h${r.silent ? '' : ' (back now)'}`);\n}\nlines.push('', '_Suggested fixes only. Nothing was changed._');\nreturn [{ json: { text: lines.join('\\n') } }];\n"
+        "jsCode": "// Code: build digest  (Workflow B, mode: Run Once for All Items)\n// Reads the last 24h from automation_er_seen (\"Failed loudly\") and automation_er_watch (\"Gone quiet\").\n// Both Data Table nodes have \"Always Output Data\" on, so an empty table yields one empty item.\n\nconst SEEN_NODE = 'Seen last 24h';\nconst WATCH_NODE = 'Watch rows';\nconst now = DateTime.now();\nconst within24h = (v) => v && now.diff(DateTime.fromISO(String(v)), 'hours').hours <= 24;\n\nconst seen = $(SEEN_NODE).all().map((i) => i.json).filter((r) => r.fingerprint && within24h(r.last_seen));\nconst quiet = $(WATCH_NODE).all().map((i) => i.json)\n  .filter((r) => r.watch_key && (r.silent === true || within24h(r.silent_alerted_at)));\n\nif (!seen.length && !quiet.length) {\n  return [{ json: { text: 'All quiet. No failures and nothing overdue in the last 24h.' } }];\n}\n\nconst lines = [];\nlines.push(`*Failed loudly* (${seen.reduce((n, r) => n + (Number(r.count) || 1), 0)} alerts)`);\nif (!seen.length) lines.push('_None._');\nconst byCat = {};\nfor (const r of seen) (byCat[r.category || 'unknown'] ||= []).push(r);\nObject.entries(byCat)\n  .map(([cat, rs]) => [cat, rs, rs.reduce((n, r) => n + (Number(r.count) || 1), 0)])\n  .sort((a, b) => b[2] - a[2])\n  .forEach(([cat, rs, total]) => {\n    lines.push(`• *${cat}* (${total})`);\n    rs.sort((a, b) => (Number(b.count) || 1) - (Number(a.count) || 1))\n      .forEach((r) => lines.push(`    ◦ ${r.platform} · ${r.workflow_name} ×${Number(r.count) || 1}`));\n  });\n\nlines.push('', `*Gone quiet* (${quiet.length})`);\nif (!quiet.length) lines.push('_None._');\nfor (const r of quiet) {\n  const last = r.last_seen\n    ? DateTime.fromISO(String(r.last_seen)).toFormat('ccc h:mm a ZZZZ')\n    : 'never';\n  lines.push(`• ${r.platform} · ${r.display_name}: last seen ${last}, expected every ${r.expected_every_hours}h${r.silent ? '' : ' (back now)'}`);\n}\nlines.push('', '_Suggested fixes only. Nothing was changed._');\nreturn [{ json: { text: lines.join('\\n') } }];\n"
       }
     },
     {
@@ -112,7 +112,7 @@
           "value": "YOUR_SLACK_USER_ID"
         },
         "messageType": "text",
-        "text": "=:clipboard: *Automation ER daily digest* ({{ $now.setZone(\"America/Detroit\").toFormat(\"ccc LLL d\") }})\n{{ $json.text }}",
+        "text": "=:clipboard: *Automation ER daily digest* ({{ $now.toFormat(\"ccc LLL d\") }})\n{{ $json.text }}",
         "otherOptions": {
           "includeLinkToWorkflow": false
         }
@@ -126,7 +126,7 @@
     }
   ],
   "connections": {
-    "Daily 08:00 ET": {
+    "Daily 08:00": {
       "main": [
         [
           {

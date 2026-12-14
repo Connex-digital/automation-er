@@ -6,6 +6,7 @@ import { DateTime, Settings } from 'luxon';
 
 // n8n Code nodes run in the workflow timezone; pin one so results don't depend on this machine.
 Settings.defaultZone = 'America/Detroit';
+Settings.defaultLocale = 'en-US';
 
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8');
 const wrap = (arr) => arr.map((json) => ({ json }));

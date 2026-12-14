@@ -22,9 +22,9 @@ Most failure alerting covers only the loud failures. This covers both kinds:
 
 Nothing in these workflows can change, re-run, switch off or reconnect anything in Zapier, Make or n8n. Silence
 Watch uses the n8n API for reads only (listing workflows and their last successful run). Gmail access is read-only
-in practice: no label, archive, mark-as-read or reply nodes. Every diagnosis card (including the fallback for alerts
-Claude couldn't parse) and every gone-quiet card ends with *"Suggested fix only. Nothing was changed."*, and the
-daily digest ends with *"Suggested fixes only. Nothing was changed."* A person reads the card and decides.
+in practice: no label, archive, mark-as-read or reply nodes. Every diagnosis card and every gone-quiet card ends
+with *"Suggested fix only. Nothing was changed."* The fallback for alerts Claude couldn't parse ends with *"No
+diagnosis. Nothing was changed."*, and the daily digest with *"Suggested fixes only. Nothing was changed."* A person reads the card and decides.
 
 ## What's in the box
 

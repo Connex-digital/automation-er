@@ -2,6 +2,6 @@
   "name": "automation-er",
   "private": true,
   "description": "Tests for the Automation ER n8n Code node sources",
-  "scripts": { "test": "node --test test/" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
   "devDependencies": { "luxon": "^3.5.0" }
 }
